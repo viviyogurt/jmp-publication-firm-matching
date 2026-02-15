@@ -108,7 +108,7 @@ def match_institution_to_firms_stage2(institution_row,
                 for inst_name in all_inst_names:
                     try:
                         sim = fuzz.JaroWinkler.similarity(inst_name, firm_name)
-                    if sim > max_sim:
+                        if sim > max_sim:
                             max_sim = sim
                     except:
                         pass

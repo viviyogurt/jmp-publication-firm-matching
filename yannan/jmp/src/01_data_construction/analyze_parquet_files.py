@@ -86,9 +86,9 @@ def analyze_column(col_data, col_name):
         # Get example values (up to 5 unique values)
         # Handle columns with unhashable types (like numpy arrays, lists)
         try:
-        unique_vals = non_missing.unique()
-        n_examples = min(5, len(unique_vals))
-        examples = unique_vals[:n_examples]
+            unique_vals = non_missing.unique()
+            n_examples = min(5, len(unique_vals))
+            examples = unique_vals[:n_examples]
         except (TypeError, ValueError) as e:
             # If unique() fails (e.g., unhashable types), sample first few values
             n_examples = min(5, len(non_missing))
@@ -103,10 +103,10 @@ def analyze_column(col_data, col_name):
                 if isinstance(ex, (np.ndarray, list)):
                     ex_str = str(ex)[:50]
                 else:
-            ex_str = str(ex)
-            if len(ex_str) > 50:
-                ex_str = ex_str[:47] + "..."
-            example_strs.append(ex_str)
+                    ex_str = str(ex)
+                if len(ex_str) > 50:
+                    ex_str = ex_str[:47] + "..."
+                example_strs.append(ex_str)
             except Exception:
                 example_strs.append("(unable to convert)")
         
@@ -213,7 +213,7 @@ def main():
                 skipped_files.append((os.path.basename(filepath), file_size_mb))
                 print(f"Skipping large file: {os.path.basename(filepath)} ({file_size_mb:.1f} MB)")
             else:
-            parquet_files.append(Path(filepath))
+                parquet_files.append(Path(filepath))
         else:
             print(f"Warning: File not found: {filepath}")
     
@@ -225,7 +225,7 @@ def main():
             skipped_files.append((os.path.basename(example_file), file_size_mb))
             print(f"Skipping large file: {os.path.basename(example_file)} ({file_size_mb:.1f} MB)")
         else:
-        parquet_files.append(Path(example_file))
+            parquet_files.append(Path(example_file))
     else:
         print(f"Warning: File not found: {example_file}")
     

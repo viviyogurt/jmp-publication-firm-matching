@@ -205,8 +205,9 @@ def main():
         if len(method_df) > 0:
             correct = len(method_df.filter(pl.col('prediction') == 'correct'))
             incorrect = len(method_df.filter(pl.col('prediction') == 'incorrect'))
-            uncertain = len(method_df.filter(pl.col('prediction') == 'uncertain')
-            logger.info(f"  {method:20}: {correct:3} correct, {incorrect:3} incorrect, {uncertain:3} uncertain")
+            uncertain = len(method_df.filter(pl.col('prediction') == 'uncertain'))
+            msg = f"  {method:20}: {correct:3} correct, {incorrect:3} incorrect, {uncertain:3} uncertain"
+            logger.info(msg)
 
     # Show incorrect matches
     incorrect_df = pl.DataFrame(results).filter(pl.col('prediction') == 'incorrect')

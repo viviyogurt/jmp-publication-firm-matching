@@ -1,4 +1,4 @@
-analyze"""
+"""
 Flatten ai_papers batch files by expanding full_json column
 
 This script uses multiprocessing to flatten all batch files in parallel,
