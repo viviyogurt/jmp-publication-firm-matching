@@ -1,352 +1,339 @@
 #!/usr/bin/env python3
 """
-DiD Analysis: Markout Log-Signed with All FE Specifications
-============================================================
+DiD Analysis: Markout Log-Signed with All 8 FE Specifications
+=============================================================
 
-Test all fixed effects specifications with controls to find best result.
+Every spec includes: is_hft (treat), post, treatment_x_post, and controls.
+FE combos: all 2^3 = 8 combinations of {Symbol, Account, Date} FE.
 
-Based on colocation paper specifications:
-- Stock (Contract) FE
-- Account FE
-- Date FE
-- Combinations
-- Controls: Turnover, Volatility, Spread, Trade Size
-- Clustering: By account
+Strategy:
+  - No FE: OLS with constant
+  - Single FE: numpy bincount demeaning (fast, no pyhdfe needed)
+  - 2+ FEs: pyhdfe Somaini-Wolak residualization
+  - All specs clustered by account
+  - 8 specs run in parallel via ProcessPoolExecutor
 
-Author: Claude Code
-Date: 2026-03-11
+Server: 96 cores, 754 GB RAM -- data shared via parquet temp file.
 """
 
 import pandas as pd
 import numpy as np
 from pathlib import Path
-import statsmodels.formula.api as smf
 from statsmodels.regression.linear_model import OLS
-from statsmodels.stats.sandwich_covariance import cov_cluster
+from concurrent.futures import ProcessPoolExecutor, as_completed
+import time
+import sys
 import warnings
 warnings.filterwarnings('ignore')
 
-# =============================================================================
-# CONFIGURATION
-# =============================================================================
+try:
+    import pyhdfe
+    HAS_PYHDFE = True
+except ImportError:
+    HAS_PYHDFE = False
 
 MARKOUT_PATH = Path('/home/kurtluo/yannan/bmx/output/markouts_all_contracts/markouts_all_contracts_combined.csv')
 PANEL_PATH = Path('/home/kurtluo/yannan/bmx/data/merged_taq_channel/account_channel_day_panel.csv')
 OUTPUT_DIR = Path('/home/kurtluo/yannan/bmx/output/hft_lft_did/08_markout_all_specs')
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-# =============================================================================
-# LOAD DATA
-# =============================================================================
+DID_COLS = ['is_hft', 'post', 'treatment_x_post']
+CONTROL_COLS = [
+    'daily_volume_log', 'avg_trade_size_log',
+    'quoted_spread_bps_mean_log', 'volatility_proxy',
+]
+X_COLS = DID_COLS + CONTROL_COLS
+OUTCOME = 'markout_log_signed'
 
-print("="*80)
-print("DiD ANALYSIS: MARKOUT LOG-SIGNED - ALL FE SPECIFICATIONS")
-print("="*80)
-
-print("\nLoading markout data...")
-markout = pd.read_csv(MARKOUT_PATH)
-print(f"  Markout data: {len(markout):,} obs")
-
-print("\nLoading panel data...")
-panel = pd.read_csv(PANEL_PATH)
-print(f"  Panel data: {len(panel):,} obs")
-
-# =============================================================================
-# PREPARE DATA
-# =============================================================================
-
-print("\n" + "="*80)
-print("DATA PREPARATION")
-print("="*80)
-
-# Create post indicator
-markout['post'] = (pd.to_datetime(markout['date']) >= pd.Timestamp('2025-08-23')).astype(int)
-
-# Calculate pre-period trading frequency for HFT classification
-panel['date_dt'] = pd.to_datetime(panel['date'])
-pre_period = panel[panel['date_dt'] < pd.Timestamp('2025-08-23')]
-account_pre_trades = pre_period.groupby('account')['n_trades'].mean().reset_index()
-account_pre_trades.columns = ['account', 'trades_per_day_pre']
-panel = panel.merge(account_pre_trades, on='account', how='left')
-
-# Classify HFT
-q75_trades = panel['trades_per_day_pre'].quantile(0.75)
-panel['is_hft'] = np.where(panel['trades_per_day_pre'] >= q75_trades, 1, 0)
-print(f"\nHFT threshold: {q75_trades:.1f} trades/day")
-
-# Merge HFT classification
-markout = markout.merge(panel[['account', 'is_hft']], on='account', how='left')
-markout['is_hft'] = markout['is_hft'].fillna(0)
-
-# Create DiD interaction
-markout['treatment_x_post'] = markout['is_hft'] * markout['post']
-
-# Add controls from markout data and panel
-print("\nCalculating controls...")
-
-# First, merge panel data to markout to get spread controls
-# Panel is at account-channel-day level, need to aggregate
-panel_spread = panel.groupby(['account', 'date']).agg({
-    'quoted_spread_bps_mean': 'mean',
-    'effective_spread_bps_mean': 'mean',
-    'realized_spread_5min_bps_mean': 'mean',
-    'n_trades': 'sum',
-    'daily_volume': 'sum'
-}).reset_index()
-panel_spread.columns = ['account', 'date', 'quoted_spread_panel', 'effective_spread_panel',
-                        'realized_spread_panel', 'n_trades_panel', 'daily_volume_panel']
-
-# Merge to markout
-markout = markout.merge(
-    panel_spread,
-    on=['account', 'date'],
-    how='left'
-)
-
-# Calculate controls at account-symbol-day level
-markout['avg_trade_size'] = markout['notional_sum'] / markout['n_trades']
-
-# Volatility proxy (using effective spread from panel)
-markout['volatility_proxy'] = markout['effective_spread_panel']
-
-# Use panel's quoted spread
-markout['quoted_spread_bps_mean'] = markout['quoted_spread_panel']
-
-# Use panel's daily volume
-markout['daily_volume'] = markout['daily_volume_panel']
-
-# Log transform controls
-markout['daily_volume_log'] = np.log1p(markout['daily_volume'].abs())
-markout['avg_trade_size_log'] = np.log1p(markout['avg_trade_size'].abs())
-markout['quoted_spread_bps_mean_log'] = np.log1p(markout['quoted_spread_bps_mean'].abs())
-
-# Fill missing controls with median
-for col in ['daily_volume_log', 'avg_trade_size_log', 'quoted_spread_bps_mean_log', 'volatility_proxy']:
-    if col in markout.columns:
-        markout[col] = markout[col].fillna(markout[col].median())
-
-print(f"  Calculated controls: volume_log, trade_size_log, spread_log, volatility")
-
-# Transform markouts (trim 1-99, log with sign)
-print("\nTransforming markouts (trim 1-99 + log with sign)...")
-
-lower_bound = markout['markout_5min_dollar_mean'].quantile(0.01)
-upper_bound = markout['markout_5min_dollar_mean'].quantile(0.99)
-
-markout_trimmed = markout[
-    (markout['markout_5min_dollar_mean'] >= lower_bound) &
-    (markout['markout_5min_dollar_mean'] <= upper_bound)
-].copy()
-
-print(f"  Trim range: ${lower_bound:,.2f} to ${upper_bound:,.2f}")
-print(f"  Observations before trim: {len(markout):,}")
-print(f"  Observations after trim: {len(markout_trimmed):,}")
-
-markout_trimmed['markout_log_signed'] = (
-    np.sign(markout_trimmed['markout_5min_dollar_mean']) *
-    np.log1p(markout_trimmed['markout_5min_dollar_mean'].abs())
-)
-
-# Create categorical variables for FE
-markout_trimmed['account_cat'] = markout_trimmed['account'].astype('category')
-markout_trimmed['symbol_cat'] = markout_trimmed['symbol'].astype('category')
-markout_trimmed['date_cat'] = markout_trimmed['date'].astype('category')
-
-print(f"\n✓ Data prepared: {len(markout_trimmed):,} observations")
-print(f"  Unique accounts: {markout_trimmed['account'].nunique()}")
-print(f"  Unique symbols: {markout_trimmed['symbol'].nunique()}")
-print(f"  Unique dates: {markout_trimmed['date'].nunique()}")
-
-# =============================================================================
-# RUN DiD REGRESSIONS - ALL SPECIFICATIONS
-# =============================================================================
-
-print("\n" + "="*80)
-print("RUNNING DiD REGRESSIONS - ALL SPECIFICATIONS")
-print("="*80)
-
-# Define 4 ESSENTIAL specifications only (removed Account FE - too slow)
-specifications = [
-    # No FE, with controls (baseline with market controls)
-    {
-        'name': 'No FE, With Controls',
-        'formula': 'markout_log_signed ~ is_hft + post + treatment_x_post + daily_volume_log + avg_trade_size_log + quoted_spread_bps_mean_log + volatility_proxy',
-        'fe': []
-    },
-    # Contract FE + Controls (PRIMARY SPEC - matches colocation paper stock FE)
-    {
-        'name': 'Contract FE + Controls',
-        'formula': 'markout_log_signed ~ is_hft + post + treatment_x_post + daily_volume_log + avg_trade_size_log + quoted_spread_bps_mean_log + volatility_proxy + C(symbol_cat)',
-        'fe': ['symbol']
-    },
-    # Contract + Date FE + Controls (FULL SPEC - most rigorous)
-    {
-        'name': 'Contract + Date FE + Controls',
-        'formula': 'markout_log_signed ~ is_hft + post + treatment_x_post + daily_volume_log + avg_trade_size_log + quoted_spread_bps_mean_log + volatility_proxy + C(symbol_cat) + C(date_cat)',
-        'fe': ['symbol', 'date']
-    },
-    # Date FE + Controls (robustness - time trends)
-    {
-        'name': 'Date FE + Controls',
-        'formula': 'markout_log_signed ~ is_hft + post + treatment_x_post + daily_volume_log + avg_trade_size_log + quoted_spread_bps_mean_log + volatility_proxy + C(date_cat)',
-        'fe': ['date']
-    },
+FE_COMBINATIONS = [
+    ([], 'No FE'),
+    (['symbol'], 'Symbol FE'),
+    (['account'], 'Account FE'),
+    (['date'], 'Date FE'),
+    (['symbol', 'account'], 'Symbol + Account FE'),
+    (['symbol', 'date'], 'Symbol + Date FE'),
+    (['account', 'date'], 'Account + Date FE'),
+    (['symbol', 'account', 'date'], 'Symbol + Account + Date FE'),
 ]
 
-results = []
 
-for i, spec in enumerate(specifications, 1):
-    print(f"\n{'─'*80}")
-    print(f"Spec {i}/{len(specifications)}: {spec['name']}")
-    print(f"{'─'*80}")
+def demean_single_fe(y, X, group_ids):
+    """Within-group demeaning via numpy bincount -- O(n) per column."""
+    ids = group_ids.astype(np.int64)
+    n_groups = ids.max() + 1
+    counts = np.bincount(ids, minlength=n_groups).astype(np.float64)
+    counts[counts == 0] = 1.0
+    y_sums = np.bincount(ids, weights=y, minlength=n_groups)
+    y_dm = y - (y_sums / counts)[ids]
+    X_dm = np.empty_like(X)
+    for j in range(X.shape[1]):
+        col_sums = np.bincount(ids, weights=X[:, j], minlength=n_groups)
+        X_dm[:, j] = X[:, j] - (col_sums / counts)[ids]
+    return y_dm, X_dm
 
-    # Prepare data (drop missing)
-    data = markout_trimmed.dropna().copy()
 
-    # Check if we have enough observations
-    if len(data) < 1000:
-        print(f"  ⚠️  Skipped: insufficient data ({len(data)} obs)")
-        continue
+def run_spec(spec_id, fe_list, fe_name, data_path):
+    """Run one DiD specification in a worker process."""
+    t0 = time.time()
+    data = pd.read_parquet(data_path)
+    n_obs = len(data)
+    y = data[OUTCOME].values.astype(np.float64)
+    X = data[X_COLS].values.astype(np.float64)
+    cluster_ids = data['account_cat'].values
 
-    # Formula
-    formula = spec['formula']
+    if len(fe_list) == 0:
+        X_aug = np.column_stack([np.ones(n_obs), X])
+        col_names = ['const'] + list(X_COLS)
+        model = OLS(y, pd.DataFrame(X_aug, columns=col_names)).fit(
+            cov_type='cluster', cov_kwds={'groups': cluster_ids})
 
-    try:
-        # Fit model with appropriate clustering
-        if 'account' in spec['fe']:
-            # With account FE, use robust SE (HC0)
-            model = smf.ols(formula, data=data).fit(cov_type='HC0')
-        else:
-            # Cluster by account
-            model = smf.ols(formula, data=data).fit(cov_type='cluster',
-                                                     cov_kwds={'groups': data['account_cat']})
+    elif len(fe_list) == 1:
+        fe_col = fe_list[0] + '_id'
+        y_dm, X_dm = demean_single_fe(y, X, data[fe_col].values)
+        model = OLS(y_dm, pd.DataFrame(X_dm, columns=list(X_COLS))).fit(
+            cov_type='cluster', cov_kwds={'groups': cluster_ids})
 
-        # Get treatment coefficient and SE
-        if 'treatment_x_post' in model.params:
-            treatment_coef = model.params['treatment_x_post']
-            treatment_se = model.bse['treatment_x_post']
-            treatment_tstat = model.tvalues['treatment_x_post']
-            treatment_pval = model.pvalues['treatment_x_post']
-        else:
-            print(f"  ⚠️  treatment_x_post not in model")
-            continue
-
-        # Calculate R-squared
-        r2 = model.rsquared
-        r2_adj = model.rsquared_adj
-
-        # Get significant stars
-        sig = '***' if treatment_pval < 0.001 else '**' if treatment_pval < 0.01 else '*' if treatment_pval < 0.05 else ''
-
-        # Store result
-        result = {
-            'spec_id': i,
-            'spec_name': spec['name'],
-            'n_obs': len(model.model.endog),
-            'n_accounts': data['account'].nunique(),
-            'n_symbols': data['symbol'].nunique(),
-            'n_dates': data['date'].nunique(),
-            'r2': r2,
-            'r2_adj': r2_adj,
-            'did_coef': treatment_coef,
-            'did_se': treatment_se,
-            'did_tstat': treatment_tstat,
-            'did_pval': treatment_pval,
-            'signif': sig,
-            'fe': str(spec['fe']),
-            'controls': 'controls' in formula
+    elif len(fe_list) == 2:
+        import pyhdfe as _pyhdfe
+        n_levels = {
+            'symbol': int(data['symbol_id'].nunique()),
+            'account': int(data['account_id'].nunique()),
+            'date': int(data['date_id'].nunique()),
         }
-        results.append(result)
+        fe_order = sorted(fe_list, key=lambda x: n_levels[x])
+        ids = np.column_stack([data[f + '_id'].values for f in fe_order])
+        algo = _pyhdfe.create(
+            ids, drop_singletons=True,
+            compute_degrees=False, residualize_method='sw')
+        y_r = algo.residualize(y.reshape(-1, 1)).ravel()
+        X_r = algo.residualize(X)
+        n_obs = len(y_r)
+        keep_mask = ~algo._singleton_indices
+        cl = cluster_ids[keep_mask]
+        model = OLS(y_r, pd.DataFrame(X_r, columns=list(X_COLS))).fit(
+            cov_type='cluster', cov_kwds={'groups': cl})
 
-        # Print result
-        print(f"\n  Results:")
-        print(f"    DiD Coef: {treatment_coef:.6f}")
-        print(f"    SE: {treatment_se:.6f}")
-        print(f"    t-stat: {treatment_tstat:.4f}")
-        print(f"    p-value: {treatment_pval:.4f} {sig}")
-        print(f"    N: {len(model.model.endog):,}")
-        print(f"    R²: {r2:.4f}")
-        print(f"    R²_adj: {r2_adj:.4f}")
+    else:
+        # 3 FEs: iterative demeaning (pyhdfe sw only supports 2)
+        fe_cols = [f + '_id' for f in fe_list]
+        y_dm = y.copy()
+        X_dm = X.copy()
+        for iteration in range(50):
+            max_change = 0.0
+            for fc in fe_cols:
+                gids = data[fc].values
+                y_prev = y_dm.copy()
+                y_dm, X_dm = demean_single_fe(y_dm, X_dm, gids)
+                max_change = max(max_change, np.abs(y_dm - y_prev).max())
+            if max_change < 1e-8:
+                break
+        model = OLS(y_dm, pd.DataFrame(X_dm, columns=list(X_COLS))).fit(
+            cov_type='cluster', cov_kwds={'groups': cluster_ids})
 
-    except Exception as e:
-        print(f"  ❌ Error: {e}")
-        import traceback
-        traceback.print_exc()
-        continue
+    pval = model.pvalues['treatment_x_post']
+    if pval < 0.001:
+        sig = '***'
+    elif pval < 0.01:
+        sig = '**'
+    elif pval < 0.05:
+        sig = '*'
+    else:
+        sig = ''
 
-# =============================================================================
-# SAVE AND SUMMARIZE RESULTS
-# =============================================================================
+    return {
+        'spec_id': spec_id,
+        'spec_name': fe_name,
+        'n_obs': n_obs,
+        'n_accounts': int(data['account_id'].nunique()),
+        'n_symbols': int(data['symbol_id'].nunique()),
+        'n_dates': int(data['date_id'].nunique()),
+        'r2': model.rsquared,
+        'r2_adj': model.rsquared_adj,
+        'did_coef': model.params['treatment_x_post'],
+        'did_se': model.bse['treatment_x_post'],
+        'did_tstat': model.tvalues['treatment_x_post'],
+        'did_pval': pval,
+        'signif': sig,
+        'fe': str(fe_list),
+        'controls': True,
+        'elapsed_sec': time.time() - t0,
+    }
 
-print("\n" + "="*80)
-print("RESULTS SUMMARY - ALL SPECIFICATIONS")
-print("="*80)
 
-if results:
-    results_df = pd.DataFrame(results)
+# =====================================================================
+# MAIN
+# =====================================================================
 
-    # Sort by p-value
-    results_df = results_df.sort_values('did_pval')
+if __name__ == '__main__':
+    print("=" * 80)
+    print("DiD: MARKOUT LOG-SIGNED - 8 FE SPECS (PARALLEL + HDFE)")
+    print("=" * 80)
+    print("pyhdfe available:", HAS_PYHDFE)
+    sys.stdout.flush()
+    t_start = time.time()
 
-    # Save
-    output_path = OUTPUT_DIR / 'markout_did_all_specs_results.csv'
-    results_df.to_csv(output_path, index=False)
-    print(f"\n✓ Saved results to: {output_path}")
+    # -- Load --------------------------------------------------------
+    print("\nLoading data...")
+    sys.stdout.flush()
+    markout = pd.read_csv(MARKOUT_PATH)
+    panel = pd.read_csv(PANEL_PATH)
+    print("  Markout:", f"{len(markout):,}", "| Panel:", f"{len(panel):,}")
+    sys.stdout.flush()
 
-    # Print summary table
-    print(f"\n{'─'*80}")
-    print("ALL SPECIFICATIONS (sorted by p-value)")
-    print(f"{'─'*80}\n")
+    # -- Treatment & post -------------------------------------------
+    markout['post'] = (
+        pd.to_datetime(markout['date']) >= pd.Timestamp('2025-08-23')
+    ).astype(int)
 
-    for idx, row in results_df.iterrows():
-        print(f"{row['spec_id']}. {row['spec_name']}")
-        print(f"   DiD: {row['did_coef']:.6f} (SE={row['did_se']:.6f}, t={row['did_tstat']:.2f})")
-        print(f"   p-value: {row['did_pval']:.4f} {row['signif']} | N: {row['n_obs']:,} | R²: {row['r2']:.4f}")
-        print(f"   FE: {row['fe']} | Controls: {row['controls']}")
-        print()
+    panel['date_dt'] = pd.to_datetime(panel['date'])
+    pre = panel[panel['date_dt'] < pd.Timestamp('2025-08-23')]
+    acct_freq = pre.groupby('account')['n_trades'].mean().reset_index()
+    acct_freq.columns = ['account', 'freq']
+    panel = panel.merge(acct_freq, on='account', how='left')
+    q75 = panel['freq'].quantile(0.75)
+    panel['is_hft'] = (panel['freq'] >= q75).astype(int)
+    print("  HFT threshold:", f"{q75:.1f}", "trades/day")
+    sys.stdout.flush()
 
-    # Find best specification
-    best = results_df.iloc[0]
-    print(f"{'='*80}")
-    print(f"BEST SPECIFICATION: {best['spec_name']}")
-    print(f"{'='*80}")
-    print(f"  DiD Coef: {best['did_coef']:.6f}")
-    print(f"  SE: {best['did_se']:.6f}")
-    print(f"  t-stat: {best['did_tstat']:.4f}")
-    print(f"  p-value: {best['did_pval']:.4f} {best['signif']}")
-    print(f"  N: {best['n_obs']:,}")
-    print(f"  R²: {best['r2']:.4f}")
-    print(f"  R²_adj: {best['r2_adj']:.4f}")
+    markout = markout.merge(
+        panel[['account', 'is_hft']].drop_duplicates(),
+        on='account', how='left',
+    )
+    markout['is_hft'] = markout['is_hft'].fillna(0).astype(int)
+    markout['treatment_x_post'] = markout['is_hft'] * markout['post']
 
-    # Summary statistics
-    n_sig_5 = (results_df['did_pval'] < 0.05).sum()
-    n_sig_1 = (results_df['did_pval'] < 0.01).sum()
-    n_sig_01 = (results_df['did_pval'] < 0.001).sum()
+    # -- Controls ---------------------------------------------------
+    panel_agg = panel.groupby(['account', 'date']).agg({
+        'quoted_spread_bps_mean': 'mean',
+        'effective_spread_bps_mean': 'mean',
+        'daily_volume': 'sum',
+    }).reset_index()
+    panel_agg.columns = ['account', 'date', 'qs', 'es', 'dv']
+    markout = markout.merge(panel_agg, on=['account', 'date'], how='left')
 
-    print(f"\n{'='*80}")
-    print("SIGNIFICANCE SUMMARY")
-    print(f"{'='*80}")
-    print(f"  Total specs tested: {len(results_df)}")
-    print(f"  Significant at 5%: {n_sig_5}/{len(results_df)} ({n_sig_5/len(results_df)*100:.1f}%)")
-    print(f"  Significant at 1%: {n_sig_1}/{len(results_df)} ({n_sig_1/len(results_df)*100:.1f}%)")
-    print(f"  Significant at 0.1%: {n_sig_01}/{len(results_df)} ({n_sig_01/len(results_df)*100:.1f}%)")
+    markout['avg_trade_size'] = markout['notional_sum'] / markout['n_trades']
+    markout['volatility_proxy'] = markout['es']
+    markout['quoted_spread_bps_mean'] = markout['qs']
+    markout['daily_volume'] = markout['dv']
+    markout['daily_volume_log'] = np.log1p(markout['daily_volume'].abs())
+    markout['avg_trade_size_log'] = np.log1p(
+        markout['avg_trade_size'].abs())
+    markout['quoted_spread_bps_mean_log'] = np.log1p(
+        markout['quoted_spread_bps_mean'].abs())
 
-    # Compare FE types
-    print(f"\n{'='*80}")
-    print("COMPARISON BY FE TYPE")
-    print(f"{'='*80}")
+    for col in CONTROL_COLS:
+        markout[col] = markout[col].fillna(markout[col].median())
 
-    for fe_type in ['No FE', 'Contract FE', 'Account FE', 'Date FE', 'Contract + Date FE', 'Account + Date FE']:
-        fe_results = results_df[results_df['spec_name'].str.contains(fe_type)]
-        if len(fe_results) > 0:
-            best_fe = fe_results.iloc[0]
-            print(f"\n{fe_type}:")
-            print(f"  Best: p-value={best_fe['did_pval']:.4f} {best_fe['signif']}")
-            print(f"  DiD={best_fe['did_coef']:.6f}, R²={best_fe['r2']:.4f}")
+    # -- Trim & transform -------------------------------------------
+    lb = markout['markout_5min_dollar_mean'].quantile(0.01)
+    ub = markout['markout_5min_dollar_mean'].quantile(0.99)
+    df = markout[
+        (markout['markout_5min_dollar_mean'] >= lb)
+        & (markout['markout_5min_dollar_mean'] <= ub)
+    ].copy()
+    df[OUTCOME] = (
+        np.sign(df['markout_5min_dollar_mean'])
+        * np.log1p(df['markout_5min_dollar_mean'].abs())
+    )
 
-    print("\n" + "="*80)
-    print("ANALYSIS COMPLETE")
-    print("="*80)
+    # -- FE id columns ----------------------------------------------
+    df['account_cat'] = df['account'].astype('category')
+    df['symbol_id'] = df['symbol'].astype('category').cat.codes
+    df['account_id'] = df['account_cat'].cat.codes
+    df['date_id'] = df['date'].astype('category').cat.codes
 
-else:
-    print("\n❌ No successful results")
+    keep = (
+        [OUTCOME] + list(X_COLS)
+        + ['symbol_id', 'account_id', 'date_id', 'account_cat']
+    )
+    df = df.dropna(subset=[OUTCOME] + list(X_COLS))[keep]
+    df = df.reset_index(drop=True)
+
+    n_accts = df['account_id'].nunique()
+    n_syms = df['symbol_id'].nunique()
+    n_dates = df['date_id'].nunique()
+    print("  Ready:", f"{len(df):,}", "obs |",
+          n_accts, "accts |", n_syms, "syms |", n_dates, "dates")
+    sys.stdout.flush()
+
+    # -- Write temp parquet for workers -----------------------------
+    tmp = OUTPUT_DIR / '_tmp_data.parquet'
+    df.to_parquet(tmp, index=False)
+    del markout, panel, df
+
+    t_prep = time.time() - t_start
+    print("  Prep time:", f"{t_prep:.1f}s")
+    print()
+    sys.stdout.flush()
+
+    # -- Run 8 specs in parallel ------------------------------------
+    print("=" * 80)
+    print("RUNNING 8 SPECS IN PARALLEL")
+    print("=" * 80)
+    sys.stdout.flush()
+
+    results = []
+    with ProcessPoolExecutor(max_workers=8) as pool:
+        futs = {}
+        for i, (fe_list, fe_name) in enumerate(FE_COMBINATIONS, 1):
+            f = pool.submit(run_spec, i, fe_list, fe_name, str(tmp))
+            futs[f] = (i, fe_name)
+
+        for fut in as_completed(futs):
+            sid, sname = futs[fut]
+            try:
+                r = fut.result()
+                results.append(r)
+                line = (
+                    "  [%d/8] %-30s DiD=%+.6f (SE=%.6f) p=%.4f%-3s "
+                    "R2adj=%.4f [%.1fs]"
+                ) % (
+                    r['spec_id'], r['spec_name'],
+                    r['did_coef'], r['did_se'],
+                    r['did_pval'], r['signif'],
+                    r['r2_adj'], r['elapsed_sec'],
+                )
+                print(line)
+            except Exception as e:
+                print("  [%d/8] %s: FAILED - %s" % (sid, sname, e))
+                import traceback
+                traceback.print_exc()
+            sys.stdout.flush()
+
+    tmp.unlink(missing_ok=True)
+
+    # -- Save & display results -------------------------------------
+    print()
+    print("=" * 80)
+    print("RESULTS")
+    print("=" * 80)
+    print()
+
+    rdf = pd.DataFrame(results).sort_values('spec_id')
+    out = OUTPUT_DIR / 'markout_did_all_specs_results.csv'
+    rdf.to_csv(out, index=False)
+    print("Saved:", out)
+    print()
+
+    print(
+        "%3s  %-30s  %11s  %10s  %8s %3s  %8s  %5s"
+        % ('#', 'Specification', 'DiD coef', 'SE',
+           'p-value', '', 'R2_adj', 'Time')
+    )
+    print("-" * 90)
+    for _, r in rdf.iterrows():
+        print(
+            "%3d  %-30s  %+11.6f  %10.6f  %8.4f %3s  %8.4f  %4.0fs"
+            % (r['spec_id'], r['spec_name'],
+               r['did_coef'], r['did_se'],
+               r['did_pval'], r['signif'],
+               r['r2_adj'], r['elapsed_sec'])
+        )
+
+    n_sig5 = int((rdf['did_pval'] < 0.05).sum())
+    n_sig1 = int((rdf['did_pval'] < 0.01).sum())
+    n_total = len(rdf)
+    print()
+    print("Significant at 5%%: %d/%d" % (n_sig5, n_total))
+    print("Significant at 1%%: %d/%d" % (n_sig1, n_total))
+    print("Total wall time: %.1fs" % (time.time() - t_start))
