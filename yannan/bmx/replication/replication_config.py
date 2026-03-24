@@ -32,6 +32,11 @@ HFT_MIN_TRADES_PER_DAY = 27  # Q75 from empirical analysis
 REALIZED_SPREAD_WINDOW_SECONDS = 300  # 5 minutes (not 10 seconds!)
 QUOTE_TOLERANCE_SECONDS = 5
 
+# Clustering parameters
+# Two-way clustering (account × date) is more conservative than HC1
+# and accounts for serial correlation within accounts and cross-sectional correlation
+USE_TWOWAY_CLUSTERING = os.environ.get('BMX_USE_TWOWAY_CLUSTERING', 'true').lower() == 'true'
+
 
 # Path helpers
 def get_data_path(*parts):
@@ -202,6 +207,55 @@ def classify_hft(df, pre_period_end='2025-08-22'):
     return is_hft
 
 
+def compute_twoway_clustered_se(model, group1, group2):
+    """
+    Compute two-way clustered standard errors (Cameron, Gelbach & Miller 2011).
+
+    V_twoway = V1 + V2 - V12
+
+    where:
+    - V1 = clustered on group1 (account)
+    - V2 = clustered on group2 (date)
+    - V12 = clustered on interaction (account × date)
+
+    Args:
+        model: Fitted statsmodels OLS model
+        group1: Array of group1 identifiers (account)
+        group2: Array of group2 identifiers (date)
+
+    Returns:
+        Array of clustered standard errors
+    """
+    import pandas as pd
+    import numpy as np
+    from statsmodels.stats.sandwich_covariance import cov_cluster
+
+    # Get residuals and scores
+    residuals = model.resid.values.reshape(-1, 1)
+    scores = model.model.exog * residuals  # n_obs × k_params
+    n_obs, k_params = scores.shape
+
+    # Bread matrix (X'X)^-1
+    bread = model.normalized_cov_params
+
+    # V1: Cluster on group1 (account)
+    V1 = cov_cluster(model, group1)
+
+    # V2: Cluster on group2 (date)
+    V2 = cov_cluster(model, group2)
+
+    # V12: Cluster on interaction (account × date pairs)
+    interaction_groups = pd.factorize(
+        pd.Series(group1).astype(str) + '_' + pd.Series(group2).astype(str)
+    )[0]
+    V12 = cov_cluster(model, interaction_groups)
+
+    # Two-way clustered covariance (Cameron, Gelbach & Miller 2011)
+    V_twoway = V1 + V2 - V12
+
+    return np.sqrt(np.diag(V_twoway))
+
+
 # Validation function
 def validate_config():
     """Validate configuration and print diagnostic info."""
@@ -215,6 +269,7 @@ def validate_config():
     print(f"Post Period: {POST_START_DATE} to {POST_END_DATE}")
     print(f"HFT Threshold: Q{int(HFT_QUANTILE * 100)} (>= {HFT_MIN_TRADES_PER_DAY} trades/day)")
     print(f"Realized Spread Window: {REALIZED_SPREAD_WINDOW_SECONDS}s (5 minutes)")
+    print(f"Default Clustering: {'Two-way (account × date)' if USE_TWOWAY_CLUSTERING else 'HC1 robust'}")
 
     # Check if directories exist
     for name, path in [('Data', DATA_ROOT), ('Intermediate', INTERMEDIATE_ROOT), ('Output', OUTPUT_ROOT)]:

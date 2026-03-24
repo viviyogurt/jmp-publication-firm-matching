@@ -119,6 +119,23 @@ The corrected metrics are:
 - `realized_spread_5min_bps`: Market maker revenue after information effects
 - `price_impact_5min_bps`: Adverse selection (permanent price impact)
 
+### Standard Error Clustering
+
+Two options are available for clustered standard errors:
+
+| Script | Clustering Method | Use Case |
+|--------|------------------|----------|
+| `09_markout_event_study.py` | HC1 robust (White 1980) | Faster, baseline results |
+| `09_markout_event_study_twoway_cluster.py` | Two-way (account × date) | More conservative, accounts for serial correlation |
+
+**Recommendation:** Use two-way clustering for final results. HC1 is suitable for exploratory analysis.
+
+To use two-way clustering by default (via environment variable):
+```bash
+export BMX_USE_TWOWAY_CLUSTERING=true
+python 3_analysis/09_markout_event_study_twoway_cluster.py
+```
+
 ## Software Requirements
 - Python 3.8+
 - LaTeX (pdflatex + bibtex)
