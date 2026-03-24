@@ -1,0 +1,138 @@
+"""
+Central configuration for BitMEX AWS migration replication package.
+All paths are relative to the replication package root directory.
+"""
+
+from pathlib import Path
+import os
+
+# Determine package root (this file's parent directory)
+PACKAGE_ROOT = Path(__file__).parent.resolve()
+
+# Allow environment variable overrides
+DATA_ROOT = Path(os.environ.get('BMX_DATA_DIR', PACKAGE_ROOT / '0_raw_data'))
+INTERMEDIATE_ROOT = Path(os.environ.get('BMX_INTERMEDIATE_DIR', PACKAGE_ROOT / '2_intermediate_data'))
+OUTPUT_ROOT = Path(os.environ.get('BMX_OUTPUT_DIR', PACKAGE_ROOT / 'output'))
+
+# Event definition - CRITICAL: Use August 23, not August 25
+MIGRATION_DATE = '2025-08-23'
+PRE_START_DATE = '2025-07-15'
+PRE_END_DATE = '2025-08-22'
+POST_START_DATE = '2025-08-24'
+POST_END_DATE = '2025-09-26'
+
+# HFT classification - CRITICAL: Top 25% by pre-period trade frequency
+HFT_QUANTILE = 0.75
+HFT_MIN_TRADES_PER_DAY = 27  # Q75 from empirical analysis
+
+# TAQ parameters
+REALIZED_SPREAD_WINDOW_SECONDS = 300  # 5 minutes (not 10 seconds!)
+QUOTE_TOLERANCE_SECONDS = 5
+
+
+# Path helpers
+def get_data_path(*parts):
+    """Get path under data root."""
+    return DATA_ROOT.joinpath(*parts)
+
+
+def get_intermediate_path(*parts):
+    """Get path under intermediate data root."""
+    return INTERMEDIATE_ROOT.joinpath(*parts)
+
+
+def get_output_path(*parts):
+    """Get path under output root."""
+    return OUTPUT_ROOT.joinpath(*parts)
+
+
+def legacy_to_config_path(legacy_path: str) -> Path:
+    """
+    Convert legacy hardcoded path to relative path.
+
+    Examples:
+        /home/kurtluo/yannan/bmx/data/executions_extracted
+            -> 0_raw_data/executions_extracted
+        /home/kurtluo/yannan/bmx/output/taq_all_contracts
+            -> output/taq_all_contracts
+        /home/kurtluo/yannan/bmx/data/merged_taq_channel
+            -> 2_intermediate_data/merged_taq_channel
+    """
+    # Remove common prefix
+    for prefix in ['/home/kurtluo/yannan/bmx/', '/data/kurtluo/yannan/bmx/']:
+        if legacy_path.startswith(prefix):
+            relative = legacy_path[len(prefix):]
+            # Map to new structure
+            if relative.startswith('data/executions_extracted'):
+                return DATA_ROOT / 'executions_extracted'
+            elif relative.startswith('data/quotes'):
+                return DATA_ROOT / 'quotes'
+            elif relative.startswith('data/merged_taq_channel'):
+                return INTERMEDIATE_ROOT / 'merged_taq_channel'
+            elif relative.startswith('output/'):
+                return OUTPUT_ROOT / relative[7:]
+            return PACKAGE_ROOT / relative
+    # If no pattern matched, return as-is relative to package root
+    return PACKAGE_ROOT / legacy_path
+
+
+def ensure_dir(path: Path) -> Path:
+    """Create directory if it doesn't exist."""
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def classify_hft(df, pre_period_end='2025-08-22'):
+    """
+    Classify accounts as HFT (1) or LFT (0) based on pre-period trade frequency.
+
+    HFT = Top 25% by average daily trades in pre-period.
+    Matches the definition used in the analysis scripts.
+
+    Args:
+        df: DataFrame with account, date, n_trades columns
+        pre_period_end: Last date of pre-period (default: Aug 22, 2025)
+
+    Returns:
+        Series with is_hft (1 for HFT, 0 for LFT)
+    """
+    import pandas as pd
+
+    df['date'] = pd.to_datetime(df['date'])
+    pre_mask = df['date'] <= pd.Timestamp(pre_period_end)
+
+    # Calculate pre-period average daily trades per account
+    pre_trades = df[pre_mask].groupby('account')['n_trades'].mean()
+
+    # HFT threshold: 75th percentile
+    hft_threshold = pre_trades.quantile(HFT_QUANTILE)
+
+    # Create classification
+    is_hft = (df['account'].map(pre_trades) >= hft_threshold).astype(int)
+
+    return is_hft
+
+
+# Validation function
+def validate_config():
+    """Validate configuration and print diagnostic info."""
+    print(f"Package Root: {PACKAGE_ROOT}")
+    print(f"Data Root: {DATA_ROOT}")
+    print(f"Intermediate Root: {INTERMEDIATE_ROOT}")
+    print(f"Output Root: {OUTPUT_ROOT}")
+    print(f"Migration Date: {MIGRATION_DATE}")
+    print(f"Pre Period: {PRE_START_DATE} to {PRE_END_DATE}")
+    print(f"Post Period: {POST_START_DATE} to {POST_END_DATE}")
+    print(f"HFT Threshold: Q{int(HFT_QUANTILE * 100)} (>= {HFT_MIN_TRADES_PER_DAY} trades/day)")
+    print(f"Realized Spread Window: {REALIZED_SPREAD_WINDOW_SECONDS}s")
+
+    # Check if directories exist
+    for name, path in [('Data', DATA_ROOT), ('Intermediate', INTERMEDIATE_ROOT), ('Output', OUTPUT_ROOT)]:
+        if path.exists():
+            print(f"  {name} directory exists: {path}")
+        else:
+            print(f"  WARNING: {name} directory does not exist: {path}")
+
+
+if __name__ == '__main__':
+    validate_config()
