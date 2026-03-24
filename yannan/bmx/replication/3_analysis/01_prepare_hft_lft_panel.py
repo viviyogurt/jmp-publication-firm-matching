@@ -32,7 +32,8 @@ warnings.filterwarnings('ignore')
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from replication_config import (
     get_intermediate_path, get_output_path,
-    MIGRATION_DATE, classify_hft
+    MIGRATION_DATE, classify_hft,
+    safe_read_csv, require_columns
 )
 
 DATA_PATH = get_intermediate_path('merged_taq_channel', 'account_channel_day_panel.csv')
@@ -48,10 +49,19 @@ print("PHASE 1: DATA PREPARATION")
 print("=" * 80)
 
 print(f"\nLoading data from: {DATA_PATH}")
-df = pd.read_csv(DATA_PATH)
 
-print(f"✓ Loaded {len(df):,} observations")
-print(f"✓ Columns: {list(df.columns)}")
+try:
+    df = safe_read_csv(DATA_PATH)
+    print(f"✓ Loaded {len(df):,} observations")
+    print(f"✓ Columns: {list(df.columns)}")
+except Exception as e:
+    print(f"\n✗ ERROR: Failed to load data: {e}")
+    print(f"\n  Please ensure the data file exists:")
+    print(f"    - {DATA_PATH}")
+    print(f"\n  You may need to:")
+    print(f"    1. Run the TAQ pipeline first")
+    print(f"    2. Set BMX_INTERMEDIATE_DIR environment variable")
+    sys.exit(1)
 
 # =============================================================================
 # VERIFY DATA STRUCTURE
@@ -68,11 +78,12 @@ required_cols = [
     'price_impact_5min_bps_mean', 'maker_share', 'is_lft', 'post'
 ]
 
-missing_cols = [col for col in required_cols if col not in df.columns]
-if missing_cols:
-    raise ValueError(f"Missing required columns: {missing_cols}")
-
-print(f"✓ All required columns present")
+try:
+    require_columns(df, required_cols, 'panel data')
+    print(f"✓ All required columns present")
+except ValueError as e:
+    print(f"\n✗ ERROR: {e}")
+    sys.exit(1)
 
 # Check date range
 df['date'] = pd.to_datetime(df['date'])

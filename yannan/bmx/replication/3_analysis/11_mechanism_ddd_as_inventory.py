@@ -36,7 +36,7 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from replication_config import (
     get_output_path, get_intermediate_path,
-    MIGRATION_DATE
+    MIGRATION_DATE, safe_read_csv, require_columns
 )
 
 MARKOUT_PATH = get_output_path(
@@ -595,9 +595,26 @@ def main():
     sys.stdout.flush()
     t0 = time.time()
 
-    panel = pd.read_csv(PANEL_PATH)
-    enhanced = pd.read_csv(ENHANCED_PATH)
-    markout = pd.read_csv(MARKOUT_PATH)
+    try:
+        panel = safe_read_csv(PANEL_PATH)
+        enhanced = safe_read_csv(ENHANCED_PATH)
+        markout = safe_read_csv(MARKOUT_PATH)
+
+        # Verify required columns
+        require_columns(panel, ['account', 'channel', 'date', 'n_trades'], 'panel data')
+        require_columns(markout, ['account', 'symbol', 'date', 'markout_5min_dollar_mean'],
+                         'markout data')
+
+    except Exception as e:
+        print('\n  ERROR: Failed to load data:', e)
+        print('\n  Please ensure data files exist:')
+        print('    -', PANEL_PATH)
+        print('    -', ENHANCED_PATH)
+        print('    -', MARKOUT_PATH)
+        print('\n  You may need to:')
+        print('    1. Run the TAQ pipeline first (make data)')
+        print('    2. Set BMX_INTERMEDIATE_DIR / BMX_OUTPUT_DIR environment variables')
+        sys.exit(1)
 
     run_data_audit(panel, enhanced)
 

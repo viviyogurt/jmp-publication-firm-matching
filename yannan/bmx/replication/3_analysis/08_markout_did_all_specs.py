@@ -34,7 +34,10 @@ except ImportError:
 
 # Add parent directory to path for config import
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from replication_config import get_output_path, get_intermediate_path, MIGRATION_DATE
+from replication_config import (
+    get_output_path, get_intermediate_path, MIGRATION_DATE,
+    safe_read_csv, require_columns
+)
 
 MARKOUT_PATH = get_output_path('markouts_all_contracts', 'markouts_all_contracts_combined.csv')
 PANEL_PATH = get_intermediate_path('merged_taq_channel', 'account_channel_day_panel.csv')
@@ -223,9 +226,27 @@ if __name__ == '__main__':
     # -- Load --------------------------------------------------------
     print("\nLoading data...")
     sys.stdout.flush()
-    markout = pd.read_csv(MARKOUT_PATH)
-    panel = pd.read_csv(PANEL_PATH)
-    print("  Markout:", f"{len(markout):,}", "| Panel:", f"{len(panel):,}")
+
+    try:
+        markout = safe_read_csv(MARKOUT_PATH)
+        panel = safe_read_csv(PANEL_PATH)
+
+        # Verify required columns
+        require_columns(markout, ['account', 'symbol', 'date', 'markout_5min_dollar_mean'],
+                         'markout data')
+        require_columns(panel, ['account', 'date', 'n_trades', 'quoted_spread_bps_mean',
+                         'effective_spread_bps_mean', 'daily_volume'], 'panel data')
+
+        print(f"  Markout: {len(markout):,} | Panel: {len(panel):,}")
+    except Exception as e:
+        print(f"\n  ERROR: Failed to load data: {e}")
+        print(f"\n  Please ensure data files exist:")
+        print(f"    - {MARKOUT_PATH}")
+        print(f"    - {PANEL_PATH}")
+        print(f"\n  You may need to:")
+        print(f"    1. Run the TAQ pipeline first (make data)")
+        print(f"    2. Set BMX_INTERMEDIATE_DIR / BMX_OUTPUT_DIR environment variables")
+        sys.exit(1)
     sys.stdout.flush()
 
     # -- Treatment & post -------------------------------------------

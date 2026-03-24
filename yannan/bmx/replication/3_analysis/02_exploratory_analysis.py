@@ -38,7 +38,7 @@ sns.set_palette("husl")
 
 # Add parent directory to path for config import
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from replication_config import get_output_path
+from replication_config import get_output_path, safe_read_csv, require_columns
 
 INPUT_PATH = get_output_path('hft_lft_did', '00_analysis_panel.csv')
 OUTPUT_DIR = get_output_path('hft_lft_did')
@@ -67,11 +67,20 @@ print("PHASE 2: EXPLORATORY DATA ANALYSIS")
 print("=" * 80)
 
 print(f"\nLoading data from: {INPUT_PATH}")
-df = pd.read_csv(INPUT_PATH)
-df['date'] = pd.to_datetime(df['date'])
 
-print(f"✓ Loaded {len(df):,} observations")
-print(f"✓ Date range: {df['date'].min().strftime('%Y-%m-%d')} to {df['date'].max().strftime('%Y-%m-%d')}")
+try:
+    df = safe_read_csv(INPUT_PATH)
+    require_columns(df, ['account', 'date', 'treatment', 'post', 'maker_share'],
+                     'analysis panel')
+    df['date'] = pd.to_datetime(df['date'])
+    print(f"✓ Loaded {len(df):,} observations")
+    print(f"✓ Date range: {df['date'].min().strftime('%Y-%m-%d')} to {df['date'].max().strftime('%Y-%m-%d')}")
+except Exception as e:
+    print(f"\n✗ ERROR: Failed to load data: {e}")
+    print(f"\n  Please ensure the data file exists:")
+    print(f"    - {INPUT_PATH}")
+    print(f"\n  You may need to run 01_prepare_hft_lft_panel.py first")
+    sys.exit(1)
 
 # =============================================================================
 # 1. SUMMARY STATISTICS BY GROUP

@@ -37,7 +37,7 @@ except ImportError:
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from replication_config import (
     get_output_path, get_intermediate_path,
-    MIGRATION_DATE
+    MIGRATION_DATE, safe_read_csv, require_columns
 )
 
 MARKOUT_PATH = get_output_path(
@@ -487,8 +487,27 @@ if __name__ == '__main__':
     t_start = time.time()
 
     print('\nLoading...')
-    markout = pd.read_csv(MARKOUT_PATH)
-    panel = pd.read_csv(PANEL_PATH)
+
+    try:
+        markout = safe_read_csv(MARKOUT_PATH)
+        panel = safe_read_csv(PANEL_PATH)
+
+        # Verify required columns
+        require_columns(markout, ['account', 'symbol', 'date', 'markout_5min_dollar_mean'],
+                         'markout data')
+        require_columns(panel, ['account', 'date', 'n_trades', 'channel',
+                         'quoted_spread_bps_mean', 'effective_spread_bps_mean'], 'panel data')
+
+    except Exception as e:
+        print('\n  ERROR: Failed to load data:', e)
+        print('\n  Please ensure data files exist:')
+        print('    -', MARKOUT_PATH)
+        print('    -', PANEL_PATH)
+        print('\n  You may need to:')
+        print('    1. Run the TAQ pipeline first (make data)')
+        print('    2. Set BMX_INTERMEDIATE_DIR / BMX_OUTPUT_DIR environment variables')
+        sys.exit(1)
+
     panel['date_dt'] = pd.to_datetime(panel['date'])
     pre = panel[panel['date_dt'] < EVENT_DATE]
     acct_freq = pre.groupby('account')['n_trades'].mean().reset_index()

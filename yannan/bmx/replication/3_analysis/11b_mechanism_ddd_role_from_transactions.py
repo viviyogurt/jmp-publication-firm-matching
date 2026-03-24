@@ -72,7 +72,7 @@ def run_one_suite_sequential(tag, df2, df1, outcome_col, fe_specs):
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from replication_config import (
     get_intermediate_path, get_output_path,
-    MIGRATION_DATE
+    MIGRATION_DATE, safe_read_csv, require_columns
 )
 
 PANEL_PATH = get_intermediate_path(
@@ -274,7 +274,18 @@ def main():
     agg.to_parquet(agg_path, index=False)
     print('Saved', agg_path, 'rows:', len(agg), 'time:', time.time() - t0)
 
-    panel = pd.read_csv(PANEL_PATH)
+    try:
+        panel = safe_read_csv(PANEL_PATH)
+        require_columns(panel, ['account', 'date', 'n_trades', 'channel'], 'panel data')
+    except Exception as e:
+        print('\n  ERROR: Failed to load panel data:', e)
+        print('\n  Please ensure data file exists:')
+        print('    -', PANEL_PATH)
+        print('\n  You may need to:')
+        print('    1. Run the TAQ pipeline first')
+        print('    2. Set BMX_INTERMEDIATE_DIR environment variable')
+        sys.exit(1)
+
     df2, df1 = build_structural_frames(agg, panel)
     print('Spec2 N=', len(df2), 'Spec1 N=', len(df1))
 
