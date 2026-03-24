@@ -85,6 +85,92 @@ def ensure_dir(path: Path) -> Path:
     return path
 
 
+def get_perpetual_swaps_path():
+    """Get path to perpetual swaps list file."""
+    return INTERMEDIATE_ROOT / 'perpetual_swaps_list.txt'
+
+
+def get_contract_specs_path():
+    """Get path to contract specifications CSV file."""
+    return INTERMEDIATE_ROOT / 'perpetual_swaps_specs.csv'
+
+
+def load_contract_specs():
+    """
+    Load contract specifications from CSV file.
+
+    Returns:
+        DataFrame with columns: symbol, type, quote_currency, underlying,
+                               multiplier, u2p, tick_size, notional_formula
+    """
+    import pandas as pd
+
+    specs_path = get_contract_specs_path()
+    if not specs_path.exists():
+        raise FileNotFoundError(
+            f"Contract specifications file not found: {specs_path}\n"
+            f"Please ensure the replication package is complete."
+        )
+
+    df = pd.read_csv(specs_path, comment='#')
+    return df
+
+
+def safe_read_csv(filepath, **kwargs):
+    """
+    Safely read CSV with error handling and helpful messages.
+
+    Args:
+        filepath: Path to CSV file
+        **kwargs: Additional arguments for pd.read_csv
+
+    Returns:
+        DataFrame
+
+    Raises:
+        FileNotFoundError: With helpful message if file not found
+        ValueError: With data quality information if file is corrupted
+    """
+    path = Path(filepath)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Required data file not found: {path}\n"
+            f"Please check your data directory configuration.\n"
+            f"You can set BMX_DATA_DIR, BMX_INTERMEDIATE_DIR, or BMX_OUTPUT_DIR "
+            f"environment variables to override default paths."
+        )
+
+    try:
+        df = pd.read_csv(path, **kwargs)
+        if df.empty:
+            raise ValueError(f"File is empty: {path}")
+        return df
+    except pd.errors.EmptyDataError:
+        raise ValueError(f"File contains no data: {path}")
+    except Exception as e:
+        raise ValueError(f"Error reading {path}: {e}")
+
+
+def require_columns(df, columns, df_name="data"):
+    """
+    Verify that required columns exist in DataFrame.
+
+    Args:
+        df: DataFrame to check
+        columns: List of required column names
+        df_name: Name of dataframe for error message
+
+    Raises:
+        ValueError: If any required columns are missing
+    """
+    missing = [col for col in columns if col not in df.columns]
+    if missing:
+        raise ValueError(
+            f"{df_name} is missing required columns: {missing}\n"
+            f"Available columns: {df.columns.tolist()}"
+        )
+
+
 def classify_hft(df, pre_period_end='2025-08-22'):
     """
     Classify accounts as HFT (1) or LFT (0) based on pre-period trade frequency.
@@ -136,6 +222,26 @@ def validate_config():
             print(f"  {name} directory exists: {path}")
         else:
             print(f"  WARNING: {name} directory does not exist: {path}")
+
+    # Check if perpetual swaps files exist
+    swaps_path = get_perpetual_swaps_path()
+    specs_path = get_contract_specs_path()
+
+    print("\nPerpetual Swaps Configuration:")
+    if swaps_path.exists():
+        with open(swaps_path, 'r') as f:
+            swaps = [line.strip() for line in f if line.strip() and not line.startswith('#')]
+        print(f"  ✓ Perpetual swaps list: {len(swaps)} symbols")
+    else:
+        print(f"  ✗ Perpetual swaps list not found: {swaps_path}")
+
+    if specs_path.exists():
+        import pandas as pd
+        specs = pd.read_csv(specs_path, comment='#')
+        print(f"  ✓ Contract specifications: {len(specs)} symbols")
+        print(f"    Types: {specs['type'].value_counts().to_dict()}")
+    else:
+        print(f"  ✗ Contract specifications not found: {specs_path}")
 
 
 if __name__ == '__main__':

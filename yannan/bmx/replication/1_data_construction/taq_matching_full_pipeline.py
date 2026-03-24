@@ -45,8 +45,9 @@ warnings.filterwarnings('ignore')
 # Add parent directory to path for config import
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from replication_config import (
-    get_data_path, get_output_path,
-    REALIZED_SPREAD_WINDOW_SECONDS, QUOTE_TOLERANCE_SECONDS
+    get_data_path, get_output_path, get_perpetual_swaps_path,
+    REALIZED_SPREAD_WINDOW_SECONDS, QUOTE_TOLERANCE_SECONDS,
+    safe_read_csv, require_columns
 )
 
 START_DATE = datetime(2025, 7, 15)
@@ -91,7 +92,7 @@ def inventory_symbols():
     print("-" * 80)
 
     # Load perpetual swaps list (exclude futures)
-    perpetual_file = str(get_output_path('perpetual_swaps_list.txt'))
+    perpetual_file = str(get_perpetual_swaps_path())
     if os.path.exists(perpetual_file):
         with open(perpetual_file, 'r') as f:
             perpetual_swaps = [line.strip() for line in f if line.strip() and not line.startswith('#')]

@@ -1,0 +1,36 @@
+# BitMEX Perpetual Swaps - Balanced Panel (26 contracts)
+# Generated: 2026-03-24
+# All contracts trade every day from July 15 - September 26, 2025 (74 days)
+# Format: symbol
+#
+# Contract Types:
+# - Inverse: XBTUSD (1 contract = $1 of BTC exposure)
+# - Linear USDT: XBTUSDT, ETHUSDT, SOLUSDT, etc. (contracts × price × multiplier)
+# - Quanto USD: ETHUSD, SOLUSD (fixed BTC multiplier)
+
+AAVEUSDT
+ADAUSDT
+ARBUSDT
+AVAXUSDT
+BCHUSDT
+DOTUSDT
+ETHUSD
+ETHUSDT
+FILUSDT
+INJUSDT
+LDOUSDT
+LINKUSDT
+LTCUSDT
+NEARUSDT
+OPUSDT
+PEPEUSDT
+SEIUSDT
+SOLUSD
+SOLUSDT
+SUIUSDT
+TIAUSDT
+TRXUSDT
+UNIUSDT
+XBTUSD
+XBTUSDT
+XRPUSDT

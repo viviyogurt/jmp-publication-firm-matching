@@ -1,0 +1,46 @@
+# BitMEX Perpetual Swaps - Contract Specifications
+# Generated: 2026-03-24
+# Essential information for dollarized notional calculations
+#
+# Fields:
+# symbol - BitMEX trading symbol
+# type - Contract type: inverse, linear, quanto
+# quote_currency - USD or USDT
+# underlying - Base asset
+# multiplier - Contract size multiplier
+# u2p - Units to price (for linear contracts: how many units per $1 of price)
+# tick_size - Minimum price increment
+# notional_formula - Formula for USD notional value calculation
+#
+# Notional Formulas:
+# - Inverse: contracts × 1 × BTC_price (1 contract = $1 exposure)
+# - Linear: contracts × price × multiplier / u2p
+# - Quanto: contracts × multiplier × BTC_price / 1e8
+
+symbol,type,quote_currency,underlying,multiplier,u2p,tick_size,notional_formula
+AAVEUSDT,linear,USDT,AAVE,1,1,0.001,contracts × price × 1
+ADAUSDT,linear,USDT,ADA,100,100,0.0001,contracts × price × 100
+ARBUSDT,linear,USDT,ARB,1000,1000,0.0001,contracts × price × 1000
+AVAXUSDT,linear,USDT,AVAX,100,100,0.001,contracts × price × 100
+BCHUSDT,linear,USDT,BCH,10,10,0.01,contracts × price × 10
+DOTUSDT,linear,USDT,DOT,1000,1000,0.001,contracts × price × 1000
+ETHUSD,quanto,USD,ETH,100,,-"contracts × 100 × BTC_price / 1e8"
+ETHUSDT,linear,USDT,ETH,10,10,0.01,contracts × price × 10
+FILUSDT,linear,USDT,FIL,1,1,0.001,contracts × price × 1
+INJUSDT,linear,USDT,INJ,1000,1000,0.001,contracts × price × 1000
+LDOUSDT,linear,USDT,LDO,1,1,0.0001,contracts × price × 1
+LINKUSDT,linear,USDT,LINK,1000,1000,0.001,contracts × price × 1000
+LTCUSDT,linear,USDT,LTC,10,10,0.001,contracts × price × 10
+NEARUSDT,linear,USDT,NEAR,1000,1000,0.001,contracts × price × 1000
+OPUSDT,linear,USDT,OP,1,1,0.0001,contracts × price × 1
+PEPEUSDT,linear,USDT,PEPE,1000000,1000000,0.0000001,contracts × price × 1000000
+SEIUSDT,linear,USDT,SEI,1,1,0.0001,contracts × price × 1
+SOLUSD,quanto,USD,SOL,100,,-"contracts × 100 × BTC_price / 1e8"
+SOLUSDT,linear,USDT,SOL,100,100,0.001,contracts × price × 100
+SUIUSDT,linear,USDT,SUI,1000,1000,0.0001,contracts × price × 1000
+TIAUSDT,linear,USDT,TIA,1,1,0.001,contracts × price × 1
+TRXUSDT,linear,USDT,TRX,100,100,0.00001,contracts × price × 100
+UNIUSDT,linear,USDT,UNI,100,100,0.001,contracts × price × 100
+XBTUSD,inverse,USD,XBT,1,,1,contracts × 1 × BTC_price
+XBTUSDT,linear,USDT,XBT,1000000,1000000,0.1,contracts × price × 1000000
+XRPUSDT,linear,USDT,XRP,100,100,0.0001,contracts × price × 100

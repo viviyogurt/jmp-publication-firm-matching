@@ -22,7 +22,8 @@ print("\n2. Configuration Module:")
 try:
     from replication_config import (
         PACKAGE_ROOT, MIGRATION_DATE, validate_config,
-        get_data_path, get_intermediate_path, get_output_path
+        get_data_path, get_intermediate_path, get_output_path,
+        get_perpetual_swaps_path, get_contract_specs_path
     )
     print(f"   ✓ Config imported from: {PACKAGE_ROOT}")
     print(f"   ✓ Migration Date: {MIGRATION_DATE}")
@@ -98,6 +99,38 @@ if any(custom_paths):
     print("   ✓ Using custom environment variables")
 else:
     print("   ✓ Using default relative paths (portable)")
+
+# Test 8: Perpetual Swaps Files
+print("\n8. Perpetual Swaps Configuration:")
+swaps_path = get_perpetual_swaps_path()
+specs_path = get_contract_specs_path()
+
+if swaps_path.exists():
+    with open(swaps_path, 'r') as f:
+        swaps = [line.strip() for line in f if line.strip() and not line.startswith('#')]
+    print(f"   ✓ Perpetual swaps list: {len(swaps)} symbols")
+else:
+    print(f"   ⚠ Perpetual swaps list not found: {swaps_path}")
+
+if specs_path.exists():
+    import pandas as pd
+    specs = pd.read_csv(specs_path, comment='#')
+    print(f"   ✓ Contract specifications: {len(specs)} symbols")
+    types = specs['type'].value_counts().to_dict()
+    print(f"     Types: {types}")
+else:
+    print(f"   ⚠ Contract specifications not found: {specs_path}")
+
+# Test 9: Data Verification Module
+print("\n9. Data Verification Module:")
+try:
+    from replication_data_verification import (
+        verify_panel_data, verify_taq_output,
+        DataVerificationError
+    )
+    print("   ✓ Data verification module available")
+except ImportError as e:
+    print(f"   ○ Data verification module: {e}")
 
 print("\n" + "=" * 70)
 print("VERIFICATION COMPLETE")
