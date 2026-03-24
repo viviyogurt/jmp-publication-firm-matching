@@ -7,7 +7,7 @@ Rebuilds complete TAQ-matched dataset for July 15 - September 26, 2025.
 
 Metrics calculated:
 - Effective spread (bps)
-- Realized spread (bps, 10-second post-trade)
+- Realized spread (bps, 5-minute post-trade)
 - Price impact (bps)
 - BBO presence
 - Order-to-trade ratio
@@ -263,13 +263,13 @@ def process_symbol_day(args):
         merged['effective_spread_bps'] = 2 * np.abs(merged['price'] - merged['mid']) / merged['mid'] * 10000
 
         # ====================================================================
-        # REALIZED SPREAD & PRICE IMPACT (10-second post-trade)
+        # REALIZED SPREAD & PRICE IMPACT (5-minute post-trade)
         # ====================================================================
 
-        # Merge with future quotes (10 seconds ahead)
+        # Merge with future quotes (5 minutes ahead)
         merged_lagged = pd.merge_asof(
             merged.sort_values('timestamp'),
-            quotes[['timestamp', 'mid']].rename(columns={'mid': 'mid_10s'}),
+            quotes[['timestamp', 'mid']].rename(columns={'mid': 'mid_future'}),
             on='timestamp',
             tolerance=pd.Timedelta(seconds=REALIZED_SPREAD_WINDOW),
             direction='forward'
@@ -284,30 +284,30 @@ def process_symbol_day(args):
         # Active Effective Spread: 2 * (exec_price - mid) / mid * 10000 (for buy)
         # Already calculated as effective_spread_bps (absolute value)
 
-        # Active Realized Spread: 2 * (exec_price - mid_10s) / mid * 10000
+        # Active Realized Spread: 2 * (exec_price - mid_future) / mid * 10000
         merged_lagged.loc[active_mask, 'realized_spread_bps'] = (
-            2 * (merged_lagged.loc[active_mask, 'price'] - merged_lagged.loc[active_mask, 'mid_10s']) /
+            2 * (merged_lagged.loc[active_mask, 'price'] - merged_lagged.loc[active_mask, 'mid_future']) /
             merged_lagged.loc[active_mask, 'mid'] * 10000
         )
 
-        # Active Price Impact: (mid_10s - mid_quote) / mid_quote * 10000
+        # Active Price Impact: (mid_future - mid_quote) / mid_quote * 10000
         merged_lagged.loc[active_mask, 'price_impact_bps'] = (
-            (merged_lagged.loc[active_mask, 'mid_10s'] - merged_lagged.loc[active_mask, 'mid']) /
+            (merged_lagged.loc[active_mask, 'mid_future'] - merged_lagged.loc[active_mask, 'mid']) /
             merged_lagged.loc[active_mask, 'mid'] * 10000
         )
 
         # PASSIVE trades: AddedLiquidity
         passive_mask = merged_lagged['is_passive'] == 1
 
-        # Passive Realized Spread: 2 * (mid_10s - exec_price) / mid * 10000
+        # Passive Realized Spread: 2 * (mid_future - exec_price) / mid * 10000
         merged_lagged.loc[passive_mask, 'realized_spread_bps'] = (
-            2 * (merged_lagged.loc[passive_mask, 'mid_10s'] - merged_lagged.loc[passive_mask, 'price']) /
+            2 * (merged_lagged.loc[passive_mask, 'mid_future'] - merged_lagged.loc[passive_mask, 'price']) /
             merged_lagged.loc[passive_mask, 'mid'] * 10000
         )
 
-        # Passive Price Impact: (mid_10s - mid_quote) / mid_quote * 10000
+        # Passive Price Impact: (mid_future - mid_quote) / mid_quote * 10000
         merged_lagged.loc[passive_mask, 'price_impact_bps'] = (
-            (merged_lagged.loc[passive_mask, 'mid_10s'] - merged_lagged.loc[passive_mask, 'mid']) /
+            (merged_lagged.loc[passive_mask, 'mid_future'] - merged_lagged.loc[passive_mask, 'mid']) /
             merged_lagged.loc[passive_mask, 'mid'] * 10000
         )
 

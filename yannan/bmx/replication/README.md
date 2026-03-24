@@ -101,6 +101,23 @@ Raw Data (38 GB) --> TAQ Pipeline --> Merged TAQ (1.3 GB)
 - Post-period: August 24 - September 26, 2025
 - Sample: 26 perpetual swap contracts (balanced panel)
 - HFT Classification: Top 25% by pre-period trade frequency (≥27 trades/day)
+- **Realized Spread Window**: 5 minutes (300 seconds) - measures adverse selection
+
+## Important Notes
+
+### Realized Spread Window (FIXED in v2)
+Previous versions used a 10-second window for realized spread calculation. This has been
+corrected to 5 minutes (300 seconds) to match the academic methodology and analysis scripts.
+
+**If using existing TAQ output files**, you must re-run the TAQ pipeline:
+```bash
+cd 1_data_construction
+python taq_matching_full_pipeline.py
+```
+
+The corrected metrics are:
+- `realized_spread_5min_bps`: Market maker revenue after information effects
+- `price_impact_5min_bps`: Adverse selection (permanent price impact)
 
 ## Software Requirements
 - Python 3.8+

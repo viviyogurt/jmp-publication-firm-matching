@@ -6,6 +6,9 @@ All paths are relative to the replication package root directory.
 from pathlib import Path
 import os
 
+# Package version
+VERSION = "2.0.0"  # Critical fixes: migration date, realized spread window, paths
+
 # Determine package root (this file's parent directory)
 PACKAGE_ROOT = Path(__file__).parent.resolve()
 
@@ -116,6 +119,7 @@ def classify_hft(df, pre_period_end='2025-08-22'):
 # Validation function
 def validate_config():
     """Validate configuration and print diagnostic info."""
+    print(f"Replication Package v{VERSION}")
     print(f"Package Root: {PACKAGE_ROOT}")
     print(f"Data Root: {DATA_ROOT}")
     print(f"Intermediate Root: {INTERMEDIATE_ROOT}")
@@ -124,7 +128,7 @@ def validate_config():
     print(f"Pre Period: {PRE_START_DATE} to {PRE_END_DATE}")
     print(f"Post Period: {POST_START_DATE} to {POST_END_DATE}")
     print(f"HFT Threshold: Q{int(HFT_QUANTILE * 100)} (>= {HFT_MIN_TRADES_PER_DAY} trades/day)")
-    print(f"Realized Spread Window: {REALIZED_SPREAD_WINDOW_SECONDS}s")
+    print(f"Realized Spread Window: {REALIZED_SPREAD_WINDOW_SECONDS}s (5 minutes)")
 
     # Check if directories exist
     for name, path in [('Data', DATA_ROOT), ('Intermediate', INTERMEDIATE_ROOT), ('Output', OUTPUT_ROOT)]:
