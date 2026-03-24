@@ -149,8 +149,28 @@ cd replication/
 # Install Python dependencies
 pip install -r requirements.txt
 
-# Verify configuration
+# Verify configuration and check for missing data files
 python replication_config.py
+python generate_missing_data.py
+```
+
+### Generating Missing Data Files
+
+If you have the **lite package** (scripts only), you'll need to generate intermediate data:
+
+```bash
+# Check which files are missing
+python generate_missing_data.py
+
+# Option A: If you have raw data (~38 GB)
+# 1. Place raw data in 0_raw_data/ (or set BMX_DATA_DIR)
+# 2. Run TAQ pipeline:
+cd 1_data_construction
+python taq_matching_full_pipeline.py
+
+# Option B: Use the full package (recommended)
+# Download from: [link to full package]
+# Contains pre-generated intermediate files for immediate analysis
 ```
 
 ## Contact
