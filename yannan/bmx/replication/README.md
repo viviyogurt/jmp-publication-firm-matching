@@ -1,0 +1,123 @@
+# Replication Package: BitMEX AWS Migration and Market Quality
+
+## Paper
+Speed and Adverse Selection: Evidence from BitMEX's AWS Migration
+
+## Event
+BitMEX relocated its matching engine from AWS Dublin (eu-west-1) to AWS Tokyo
+(ap-northeast-1) on **August 23, 2025**, reducing round-trip latency to Binance
+from ~230ms to <2ms.
+
+**⚠️ IMPORTANT:** The event date is August 23, 2025 (NOT August 25, which was the
+technical migration completion date).
+
+## Quick Start
+
+### Option A: Full replication (requires raw data, ~38 GB)
+```bash
+make all
+```
+
+### Option B: Start from intermediate data (recommended, ~1.3 GB)
+```bash
+make analysis
+make figures
+make tables
+make paper
+```
+
+## Directory Structure
+```
+replication/
++-- 0_raw_data/              # Raw BitMEX trade and quote data (symlinks or copies)
++-- 1_data_construction/     # TAQ matching pipeline
++-- 2_intermediate_data/     # Pre-built merged TAQ (start here for analysis)
++-- 3_analysis/              # Econometric scripts (DiD, DDD, event study)
++-- 4_figures/               # Figure generation scripts
++-- 5_tables/                # LaTeX table files
++-- 6_paper/                 # LaTeX manuscript
++-- Makefile                 # Master build
++-- replication_config.py    # Central configuration (paths, dates, thresholds)
++-- requirements.txt         # Python dependencies
++-- README.md                # This file
+```
+
+## Data Dependencies
+
+### Included in Full Package (~1.3 GB)
+The following intermediate files are included for immediate analysis:
+- `2_intermediate_data/merged_taq_channel/account_channel_day_panel.csv` (21 MB)
+- `2_intermediate_data/merged_taq_channel/channel_day_panel.csv` (64 KB)
+- `2_intermediate_data/merged_taq_channel/metadata.json`
+
+### Must Be Generated (requires raw data)
+The following files require raw data and the TAQ pipeline:
+- `output/taq_all_contracts/` - Run: `make data` or execute Phase 1 scripts
+- `output/markouts_all_contracts/markouts_all_contracts_combined.csv`
+
+### Package Variants
+- **Lite** (~19 MB): Scripts + documentation only (requires raw data)
+- **Full** (~1.3 GB): Scripts + intermediate data for immediate analysis
+
+## Configuration
+
+### Environment Variables (Optional)
+Override default paths by setting environment variables:
+```bash
+export BMX_DATA_DIR=/path/to/your/data
+export BMX_INTERMEDIATE_DIR=/path/to/intermediate
+export BMX_OUTPUT_DIR=/path/to/output
+```
+
+### Key Parameters (defined in `replication_config.py`)
+- **MIGRATION_DATE**: August 23, 2025 (event date)
+- **PRE_START_DATE**: July 15, 2025
+- **PRE_END_DATE**: August 22, 2025
+- **POST_START_DATE**: August 24, 2025
+- **POST_END_DATE**: September 26, 2025
+- **HFT_QUANTILE**: 0.75 (top 25% by pre-period trade frequency)
+- **REALIZED_SPREAD_WINDOW_SECONDS**: 300 (5 minutes)
+
+## Pipeline Flow
+```
+Raw Data (38 GB) --> TAQ Pipeline --> Merged TAQ (1.3 GB)
+                                         |
+                    +--------------------+
+                    v                    v
+             Analysis Scripts     Figure Scripts
+             (DiD, DDD, ES)      (Fig 1, Fig 2)
+                    |                    |
+                    v                    v
+             Tables (.tex)        Figures (.pdf)
+                    |                    |
+                    +--------+-----------+
+                             v
+                        main.tex --> main.pdf
+```
+
+## Key Parameters
+- Event Date: **August 23, 2025** (NOT August 25)
+- Pre-period: July 15 - August 22, 2025
+- Post-period: August 24 - September 26, 2025
+- Sample: 26 perpetual swap contracts (balanced panel)
+- HFT Classification: Top 25% by pre-period trade frequency (≥27 trades/day)
+
+## Software Requirements
+- Python 3.8+
+- LaTeX (pdflatex + bibtex)
+- See requirements.txt for Python packages
+
+## Installation
+```bash
+# Clone or download the replication package
+cd replication/
+
+# Install Python dependencies
+pip install -r requirements.txt
+
+# Verify configuration
+python replication_config.py
+```
+
+## Contact
+Yannan Luo
