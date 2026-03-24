@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from replication_config import (
     PACKAGE_ROOT, get_output_path, get_intermediate_path,
-    DATA_ROOT, OUTPUT_DIR, validate_config
+    DATA_ROOT, OUTPUT_ROOT, validate_config
 )
 
 
@@ -39,11 +39,11 @@ def check_all_files():
     print("=" * 80)
     print(f"\nPackage Root: {PACKAGE_ROOT}")
     print(f"Data Root: {DATA_ROOT}")
-    print(f"Output Root: {OUTPUT_DIR}")
+    print(f"Output Root: {OUTPUT_ROOT}")
     print()
 
     # Create output directories if they don't exist
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     get_output_path('taq_all_contracts').mkdir(parents=True, exist_ok=True)
     get_output_path('markouts_all_contracts').mkdir(parents=True, exist_ok=True)
     get_output_path('hft_lft_did').mkdir(parents=True, exist_ok=True)
